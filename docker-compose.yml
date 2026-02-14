@@ -1,0 +1,46 @@
+version: '3.8'
+
+services:
+  joomla:
+    image: joomla:4.4-php8.1-apache
+    container_name: crm_joomla
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    environment:
+      JOOMLA_DB_HOST: db
+      JOOMLA_DB_NAME: joomla
+      JOOMLA_DB_USER: joomla
+      JOOMLA_DB_PASSWORD: joomla_pass
+    volumes:
+      - joomla_data:/var/www/html
+      - ./components/com_crmstages:/var/www/html/components/com_crmstages
+      - ./media/com_crmstages:/var/www/html/media/com_crmstages
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: mariadb:10.11
+    container_name: crm_db
+    restart: unless-stopped
+    ports:
+      - "3307:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: root_pass
+      MYSQL_DATABASE: joomla
+      MYSQL_USER: joomla
+      MYSQL_PASSWORD: joomla_pass
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./docker/initdb:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  joomla_data:
+  db_data:
+

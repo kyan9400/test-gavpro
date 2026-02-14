@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension type="component" method="upgrade">
+    <name>COM_CRMSTAGES</name>
+    <author>GlavPro Test</author>
+    <creationDate>2026-02</creationDate>
+    <version>1.0.0</version>
+    <description>CRM Pipeline Stages — Company Card Component</description>
+
+    <scriptfile>script.php</scriptfile>
+
+    <files folder=".">
+        <filename>crmstages.php</filename>
+        <folder>src</folder>
+        <folder>tmpl</folder>
+        <folder>sql</folder>
+    </files>
+
+    <install>
+        <sql>
+            <file driver="mysql" charset="utf8">sql/install.mysql.utf8.sql</file>
+        </sql>
+    </install>
+
+    <uninstall>
+        <sql>
+            <file driver="mysql" charset="utf8">sql/uninstall.mysql.utf8.sql</file>
+        </sql>
+    </uninstall>
+</extension>
+
