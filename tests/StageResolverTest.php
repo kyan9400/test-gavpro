@@ -301,5 +301,57 @@ final class StageResolverTest extends TestCase
         ];
         self::assertSame(Stage::DemoDone, $this->resolver->resolve($events, $now));
     }
+
+    /**
+     * BUG TEST: Demo recency rule with re-scheduled demo.
+     *
+     * Scenario: first demo is stale (>60 days). Company re-planned and re-did
+     * a second demo. The resolver must use the LATEST demo_done event,
+     * not the first, and report DemoDone if the latest is fresh.
+     */
+    public function testReDemoAfterStaleDemoUsesMostRecentDate(): void
+    {
+        // First demo: 2025-01-20, stale by 2025-04-01
+        // Second demo: 2025-03-25, fresh by 2025-04-01
+        $now = new \DateTimeImmutable('2025-04-01 10:00:00');
+        $events = [
+            self::event(EventType::ContactAttempted, '2025-01-15 10:00:00'),
+            self::event(EventType::LprTalked, '2025-01-15 11:00:00', ['comment' => 'ok']),
+            self::event(EventType::DiscoveryFilled, '2025-01-16 10:00:00', [
+                'budget' => '100k', 'needs' => 'CRM', 'decision_timeline' => 'Q2',
+                'pains' => 'manual', 'competitors' => 'none',
+            ]),
+            self::event(EventType::DemoPlanned, '2025-01-17 10:00:00', ['datetime' => '2025-01-20 14:00']),
+            self::event(EventType::DemoDone, '2025-01-20 15:00:00'), // stale
+            // Re-plan and re-do
+            self::event(EventType::DemoPlanned, '2025-03-20 10:00:00', ['datetime' => '2025-03-25 14:00']),
+            self::event(EventType::DemoDone, '2025-03-25 15:00:00'), // fresh!
+        ];
+        self::assertSame(Stage::DemoDone, $this->resolver->resolve($events, $now));
+    }
+
+    /**
+     * BUG TEST (demo_recency_boundary): boundary at 60 days from LATEST demo.
+     *
+     * Two demos occurred. First is ancient, second is at day-59 boundary.
+     * Must be DemoDone (fresh).
+     */
+    public function testDemoRecencyUsesLatestDemoNotFirst(): void
+    {
+        $now = new \DateTimeImmutable('2025-06-01 10:00:00');
+        $events = [
+            self::event(EventType::ContactAttempted, '2025-01-10 10:00:00'),
+            self::event(EventType::LprTalked, '2025-01-10 11:00:00', ['comment' => 'ok']),
+            self::event(EventType::DiscoveryFilled, '2025-01-11 10:00:00', [
+                'budget' => '100k', 'needs' => 'CRM', 'decision_timeline' => 'Q2',
+                'pains' => 'manual', 'competitors' => 'none',
+            ]),
+            self::event(EventType::DemoPlanned, '2025-01-12 10:00:00', ['datetime' => '2025-01-15 14:00']),
+            self::event(EventType::DemoDone, '2025-01-15 15:00:00'), // ancient — 137 days ago
+            self::event(EventType::DemoPlanned, '2025-04-01 10:00:00', ['datetime' => '2025-04-03 14:00']),
+            self::event(EventType::DemoDone, '2025-04-03 15:00:00'), // 59 days ago — fresh!
+        ];
+        self::assertSame(Stage::DemoDone, $this->resolver->resolve($events, $now));
+    }
 }
 
