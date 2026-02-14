@@ -54,6 +54,8 @@ final class StageResolver
             assert($lastDemoAt !== null);
             $daysSinceDemo = (int) $now->diff($lastDemoAt)->days;
 
+            // IMPORTANT: strict < (not <=). Day 60 is already stale.
+            // See: testDemoExactly60DaysIsStale
             if ($daysSinceDemo < self::DEMO_RECENCY_DAYS) {
                 return Stage::DemoDone;
             }
