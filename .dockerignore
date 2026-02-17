@@ -1,0 +1,11 @@
+.git
+.gitignore
+.phpunit.cache
+tests
+phpunit.xml
+docker
+docker-compose.yml
+README.md
+*.md
+vendor
+
