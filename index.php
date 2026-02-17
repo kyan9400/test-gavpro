@@ -36,52 +36,91 @@ use CrmStages\Service\Stage;
 use CrmStages\Service\StagePolicy;
 use CrmStages\Service\StageResolver;
 
+// ── Environment helper ─────────────────────────────────────────────
+/**
+ * Read an env var reliably across all platforms.
+ * Render puts vars in $_ENV / $_SERVER; Railway uses getenv(); Docker uses both.
+ */
+function env(string $key, string $default = ''): string
+{
+    // getenv() — works when variables_order includes 'E' or putenv() was used
+    $val = getenv($key);
+    if ($val !== false && $val !== '') {
+        return $val;
+    }
+    // $_ENV — populated by PHP if variables_order includes 'E'
+    if (isset($_ENV[$key]) && $_ENV[$key] !== '') {
+        return (string) $_ENV[$key];
+    }
+    // $_SERVER — most reliable on Render / mod_php / FPM
+    if (isset($_SERVER[$key]) && $_SERVER[$key] !== '') {
+        return (string) $_SERVER[$key];
+    }
+    return $default;
+}
+
 // ── Database connection ────────────────────────────────────────────
+/** @var string|null Last DB error message (for debug page) */
+$_dbError = null;
+
 function getDbConnection(): ?PDO
 {
+    global $_dbError;
     static $pdo = null;
     if ($pdo !== null) {
         return $pdo;
     }
 
-    $url = getenv('DATABASE_URL') ?: ($_ENV['DATABASE_URL'] ?? '');
+    $url = env('DATABASE_URL');
 
-    if ($url !== '' && $url !== false) {
-        $p = parse_url($url);
-        $host = $p['host'] ?? '127.0.0.1';
-        $port = $p['port'] ?? 3306;
-        $user = $p['user'] ?? 'root';
-        $pass = $p['pass'] ?? '';
-        $db   = ltrim($p['path'] ?? '/joomla', '/');
+    if ($url !== '') {
+        $p    = parse_url($url);
+        $host = $p['host']          ?? '127.0.0.1';
+        $port = (int) ($p['port']   ?? 3306);
+        $user = $p['user']          ?? 'root';
+        $pass = urldecode($p['pass'] ?? '');
+        $db   = ltrim($p['path']    ?? '/railway', '/');
     } else {
-        $host = getenv('MYSQL_HOST')     ?: ($_ENV['MYSQL_HOST']     ?? '127.0.0.1');
-        $port = getenv('MYSQL_PORT')     ?: ($_ENV['MYSQL_PORT']     ?? '3306');
-        $user = getenv('MYSQL_USER')     ?: ($_ENV['MYSQL_USER']     ?? 'root');
-        $pass = getenv('MYSQL_PASSWORD') ?: ($_ENV['MYSQL_PASSWORD'] ?? '');
-        $db   = getenv('MYSQL_DATABASE') ?: ($_ENV['MYSQL_DATABASE'] ?? 'joomla');
+        $host = env('MYSQL_HOST',     '127.0.0.1');
+        $port = (int) env('MYSQL_PORT', '3306');
+        $user = env('MYSQL_USER',     'root');
+        $pass = env('MYSQL_PASSWORD', '');
+        $db   = env('MYSQL_DATABASE', 'railway');
+    }
+
+    // Validate we actually have credentials
+    if ($host === '127.0.0.1' && $pass === '' && $db === 'railway') {
+        $_dbError = 'No database credentials found in environment. '
+            . 'Set DATABASE_URL or MYSQL_HOST/MYSQL_PORT/MYSQL_USER/MYSQL_PASSWORD/MYSQL_DATABASE.';
+        error_log('[CRM Stages] ' . $_dbError);
+        return null;
     }
 
     try {
         $dsn = "mysql:host={$host};port={$port};dbname={$db};charset=utf8mb4";
-        $pdo = new PDO($dsn, (string) $user, (string) $pass, [
+        $pdo = new PDO($dsn, $user, $pass, [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_OBJ,
             PDO::ATTR_EMULATE_PREPARES   => false,
+            PDO::ATTR_TIMEOUT            => 5,
         ]);
         return $pdo;
     } catch (PDOException $e) {
+        $_dbError = "PDO connection failed: {$e->getMessage()} "
+            . "(host={$host}, port={$port}, db={$db}, user={$user})";
+        error_log('[CRM Stages] ' . $_dbError);
         return null;
     }
 }
 
 function dbPrefix(): string
 {
-    return getenv('DB_PREFIX') ?: ($_ENV['DB_PREFIX'] ?? 'jos_');
+    return env('DB_PREFIX', 'jos_');
 }
 
 function demoSecret(): string
 {
-    return getenv('CRM_DEMO_SECRET') ?: ($_ENV['CRM_DEMO_SECRET'] ?? 'default-demo-secret-change-me');
+    return env('CRM_DEMO_SECRET', 'default-demo-secret-change-me');
 }
 
 // ── Ensure tables exist ────────────────────────────────────────────
@@ -418,23 +457,44 @@ function extractPayload(string $typeValue): array
 
 function renderNoDb(): void
 {
+    global $_dbError;
     http_response_code(503);
-    echo <<<'HTML'
+
+    $detail = '';
+    if ($_dbError) {
+        // Show error detail only in non-production or when explicitly enabled
+        $showDebug = env('APP_DEBUG', '0') === '1';
+        if ($showDebug) {
+            $detail = '<div style="background:#f5f5f5;padding:12px;border-radius:4px;margin-top:12px;font-size:.85em">'
+                . '<strong>Debug:</strong> ' . htmlspecialchars($_dbError) . '</div>';
+        }
+    }
+
+    echo <<<HTML
 <!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CRM Stages — Нет подключения к БД</title>
 <style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:700px;margin:60px auto;padding:0 20px;color:#333}
-.box{background:#fff3cd;border:1px solid #ffc107;padding:20px;border-radius:8px}code{background:#f5f5f5;padding:2px 6px;border-radius:3px;font-size:.9em}</style>
-</head><body>
+.box{background:#fff3cd;border:1px solid #ffc107;padding:20px;border-radius:8px}code{background:#f5f5f5;padding:2px 6px;border-radius:3px;font-size:.9em}
+table{border-collapse:collapse;width:100%;margin:10px 0}td,th{text-align:left;padding:4px 8px;border-bottom:1px solid #eee}th{width:220px}
+</style></head><body>
 <h1>⚠️ CRM Stages</h1>
 <div class="box">
 <h3>Нет подключения к базе данных</h3>
-<p>Установите переменные окружения:</p>
-<ul>
-<li><code>DATABASE_URL</code> — <code>mysql://user:pass@host:port/dbname</code></li>
-<li>или отдельно: <code>MYSQL_HOST</code>, <code>MYSQL_PORT</code>, <code>MYSQL_USER</code>, <code>MYSQL_PASSWORD</code>, <code>MYSQL_DATABASE</code></li>
-</ul>
-<p>Опционально: <code>DB_PREFIX</code> (по умолчанию <code>jos_</code>)</p>
+<p>Установите переменные окружения в панели хостинга (Render / Railway):</p>
+<table>
+<tr><th><code>DATABASE_URL</code></th><td><code>mysql://user:pass@host:port/dbname</code></td></tr>
+</table>
+<p>— или отдельные переменные:</p>
+<table>
+<tr><th><code>MYSQL_HOST</code></th><td>Хост MySQL-сервера</td></tr>
+<tr><th><code>MYSQL_PORT</code></th><td>Порт (по умолчанию 3306)</td></tr>
+<tr><th><code>MYSQL_USER</code></th><td>Пользователь</td></tr>
+<tr><th><code>MYSQL_PASSWORD</code></th><td>Пароль</td></tr>
+<tr><th><code>MYSQL_DATABASE</code></th><td>Имя базы данных</td></tr>
+</table>
+<p>Опционально: <code>DB_PREFIX</code> (по умолчанию <code>jos_</code>), <code>APP_DEBUG=1</code> для деталей ошибки.</p>
+{$detail}
 </div>
 </body></html>
 HTML;
