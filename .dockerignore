@@ -5,7 +5,7 @@ tests
 phpunit.xml
 docker
 docker-compose.yml
-README.md
 *.md
 vendor
-
+composer.json
+composer.lock
